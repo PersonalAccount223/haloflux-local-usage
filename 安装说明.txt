@@ -19,7 +19,8 @@ Install.cmd --wallpaper-engine "D:\SteamLibrary\steamapps\common\wallpaper_engin
 
 采集器读取本机 Codex、Google Antigravity 和 Claude Code 的原生用量。用过其中一个工具后才会有对应数据。
 光效和 Token 用量由本机记录驱动。Codex 计时估算标 ≈，缺少计时字段显示 —。
-本地缓存位于 %LOCALAPPDATA%\HALOFLUX-NativeUsage，两个服务只监听 127.0.0.1。
+采集器使用用量缓存，更新后的采集器会清除旧版壁纸的会话全文索引。
+本地缓存位于 %LOCALAPPDATA%\HALOFLUX-NativeUsage，壁纸统计接口只监听 127.0.0.1。
 
 署名与许可
 此包是 HALOFLUX 的非商业修改版，仅限非商业用途。分享时请保留作者和原作链接。

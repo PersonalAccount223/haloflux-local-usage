@@ -19,7 +19,7 @@ function startNativeCollector() {
   if (shuttingDown || process.env.HALOFLUX_EXTERNAL_INSIGHTS === '1') return;
   nativeCollector = spawn(path.join(runtime, 'token-usage-insights.exe'), ['--no-auto-update'], {
     cwd: runtime,
-    env: { ...process.env, HOST: '127.0.0.1', PORT: 'HALOFLUX_INSTALL_INSIGHTS_PORT', INSIGHTS_DIR: dataDir },
+    env: { ...process.env, HALOFLUX_USAGE_ONLY: '1', INSIGHTS_DIR: dataDir },
     windowsHide: true,
     stdio: 'ignore',
   });
@@ -101,6 +101,7 @@ const state = {
   modelHourlyToday: new Map(),
   modelHourlyRolling: new Map(),
   recent: [],
+  modelSeenAt: new Map(),
   minuteBuckets: new Map(),
 };
 
@@ -119,6 +120,7 @@ function ingestRecord(record) {
   const flowMs = safeNum(record.flow_ms);
   const status = Number(record.status) || 0;
   const model = String(record.served || record.model || 'unknown');
+  state.modelSeenAt.set(model, Math.max(parsedDate.getTime(), state.modelSeenAt.get(model) || 0));
   const agent = String(record.agent || 'unknown');
   const provider = String(record.provider || 'unknown');
   const rateDuration = flowMs || (record.timing_estimated ? ms : 0);
@@ -276,6 +278,7 @@ function resetAllState() {
   state.modelHourlyToday.clear();
   state.modelHourlyRolling.clear();
   state.recent = [];
+  state.modelSeenAt.clear();
   state.minuteBuckets.clear();
 }
 
@@ -483,6 +486,9 @@ function buildSnapshot(options = {}) {
     matrixNowIndex,
     trafficMinutes,
     recent: state.recent.slice(-16),
+    recentModels: [...state.modelSeenAt]
+      .filter(([, seenAt]) => seenAt >= Date.now() - 5 * 60 * 1000)
+      .map(([model]) => model),
     latest: state.recent.length > 0 ? state.recent[state.recent.length - 1] : null,
     rateHistory,
     minuteSeries,

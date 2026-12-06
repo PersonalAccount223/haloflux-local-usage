@@ -14,13 +14,13 @@
 
 - Codex 的耗时和速率根据本地日志时间戳估算，显示为 `≈`。
 - Antigravity 的计时来自原生会话数据库。Claude Code 可显示用量、缓存和调用活动，其计时字段显示 `—`。
-- 采集侧和壁纸接口只监听 `127.0.0.1`。缓存保存在 `%LOCALAPPDATA%\HALOFLUX-NativeUsage`。
+- 采集器只同步 Codex、Antigravity 和 Claude Code 的用量，不建立会话全文索引。更新后的采集器会清除旧版壁纸缓存中的搜索索引。壁纸统计接口只监听 `127.0.0.1`，本地缓存位于 `%LOCALAPPDATA%\HALOFLUX-NativeUsage`。
 
 已在 Windows 上验证安装目录生成、两种客户端的用量与计时读取，以及 Wallpaper Engine 中的本地运行。
 
 ## 从源码打包
 
-在 Windows 的 PowerShell 中运行 `./build-windows.ps1`。脚本下载固定版本的运行时、校验 SHA-256，并生成 `dist/HALOFLUX-Wallpaper-Windows-x64.zip`。
+在 Windows 上准备 Git、Rust 和对应的 C 编译器。先运行 `./build-collector.ps1`，从固定版本的 TokenUsageInsights 源码构建仅用量采集器，再运行 `./build-windows.ps1` 生成 `dist/HALOFLUX-Wallpaper-Windows-x64.zip`。
 
 ## 署名与许可
 

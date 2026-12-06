@@ -68,8 +68,7 @@ function prepareProject(install) {
     const target = path.join(temporary, name);
     const contents = fs.readFileSync(target, 'utf8');
     fs.writeFileSync(target, contents.replaceAll('HALOFLUX_INSTALL_KEY', key)
-      .replaceAll('HALOFLUX_INSTALL_PORT', String(port))
-      .replaceAll('HALOFLUX_INSTALL_INSIGHTS_PORT', String(port + 1)), 'utf8');
+      .replaceAll('HALOFLUX_INSTALL_PORT', String(port)), 'utf8');
   }
   fs.cpSync(path.join(root, 'node-runtime'), path.join(temporary, 'node-runtime'), { recursive: true });
   fs.copyFileSync(path.join(root, 'Start Collector.cmd'), path.join(temporary, 'Start Collector.cmd'));
@@ -104,7 +103,7 @@ try {
       for (let i = 0; i < 12 && !(await responds(endpoint)); i++) {
         await new Promise(resolve => setTimeout(resolve, 500));
       }
-      if (!(await responds(endpoint))) throw new Error('Collector did not start. Check ports 17426 and 17427.');
+      if (!(await responds(endpoint))) throw new Error('Collector did not start. Check port 17426.');
     }
     const child = spawn(main, ['-control', 'openWallpaper', '-file', path.join(destination, 'project.json')], {
       cwd: install, windowsHide: true, detached: true, stdio: 'ignore',

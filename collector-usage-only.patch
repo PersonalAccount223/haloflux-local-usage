@@ -1,0 +1,134 @@
+diff --git a/src/db.rs b/src/db.rs
+index d447882..add6d78 100644
+--- a/src/db.rs
++++ b/src/db.rs
+@@ -1472,6 +1472,10 @@ pub fn init_db(conn: &Connection) -> Result<(), String> {
+     run_antigravity_model_label_migration_v1(conn)?;
+     run_antigravity_app_split_migration_v1(conn)?;
+ 
++    if crate::usage_only() {
++        return Ok(());
++    }
++
+     conn.execute_batch(
+         "CREATE TABLE IF NOT EXISTS search_indexed_files (
+             session_key TEXT PRIMARY KEY,
+@@ -1561,6 +1565,42 @@ pub fn get_system_metadata(conn: &Connection, key: &str) -> Result<Option<String
+     }
+ }
+ 
++pub(crate) fn prune_search_cache(conn: &Connection) -> Result<(), String> {
++    const PENDING: &str = "haloflux_usage_only_search_cleanup";
++    let exists: bool = conn
++        .query_row(
++            "SELECT EXISTS(SELECT 1 FROM sqlite_master
++             WHERE name IN ('search_documents', 'search_documents_fts', 'search_indexed_files'))",
++            [],
++            |row| row.get(0),
++        )
++        .map_err(|error| error.to_string())?;
++    if !exists && get_system_metadata(conn, PENDING)?.as_deref() != Some("pending") {
++        return Ok(());
++    }
++
++    conn.busy_timeout(std::time::Duration::from_secs(10))
++        .map_err(|error| error.to_string())?;
++    set_system_metadata(conn, PENDING, "pending")?;
++    conn.execute_batch(
++        "PRAGMA secure_delete=ON;
++         BEGIN IMMEDIATE;
++         DROP TABLE IF EXISTS search_documents_fts;
++         DROP TABLE IF EXISTS search_documents;
++         DROP TABLE IF EXISTS search_indexed_files;
++         COMMIT;
++         VACUUM;",
++    )
++    .map_err(|error| format!("Could not compact the old search cache: {error}"))?;
++    let busy: i64 = conn
++        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
++        .map_err(|error| error.to_string())?;
++    if busy != 0 {
++        return Err("The old search WAL is still in use".into());
++    }
++    set_system_metadata(conn, PENDING, "done")
++}
++
+ pub fn set_system_metadata(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+     let now = chrono::Utc::now().to_rfc3339();
+     conn.execute(
+@@ -7874,6 +7914,14 @@ fn sync_configured_sources_with_cancel(
+         if should_cancel() {
+             return Ok(());
+         }
++        if crate::usage_only()
++            && !matches!(
++                harness,
++                Harness::Codex | Harness::Antigravity | Harness::AntigravityApp | Harness::Claude
++            )
++        {
++            continue;
++        }
+         let roots = config.roots(harness);
+         if harness == Harness::Vscode {
+             if let Err(error) = sync_vscode_chat_sessions_from_with_cancel(
+diff --git a/src/main.rs b/src/main.rs
+index e1786c5..af6c1e9 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -118,7 +118,15 @@ fn browser_url_for_bind_address(bind_address: SocketAddr) -> String {
+ 
+ fn initialize_database_schema() -> Result<(), String> {
+     let conn = db::get_db_conn()?;
+-    db::init_db(&conn)
++    db::init_db(&conn)?;
++    if usage_only() {
++        db::prune_search_cache(&conn)?;
++    }
++    Ok(())
++}
++
++pub(crate) fn usage_only() -> bool {
++    std::env::var_os("HALOFLUX_USAGE_ONLY").is_some_and(|value| value == "1")
+ }
+ 
+ /// 背景日誌同步任務的控制代碼：支援通知停止並等待進行中的同步（含 spawn_blocking 的 SQLite 寫入）完成
+@@ -166,6 +174,7 @@ impl UsageSyncTask {
+ }
+ 
+ fn spawn_usage_sync_task() -> UsageSyncTask {
++    let usage_only = usage_only();
+     let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+     let handle = tokio::spawn(async move {
+         let mut migrate_legacy_databases = true;
+@@ -180,11 +189,11 @@ fn spawn_usage_sync_task() -> UsageSyncTask {
+             db::set_sync_in_progress(true);
+             let sync_res = tokio::task::spawn_blocking(move || {
+                 let mut conn = db::get_db_conn()?;
+-                if should_migrate {
++                if should_migrate && !usage_only {
+                     db::migrate_old_databases(&mut conn)?;
+                 }
+                 db::sync_usage_logs_with_cancel(&mut conn, &|| *cancel_rx.borrow())?;
+-                if !*cancel_rx.borrow() {
++                if !usage_only && !*cancel_rx.borrow() {
+                     if let Err(err) =
+                         session_search::sync_search_index_with_cancel(&mut conn, &|| {
+                             *cancel_rx.borrow()
+@@ -261,6 +270,17 @@ fn announce_pricing_config() {
+ 
+ #[tokio::main]
+ async fn main() {
++    if usage_only() {
++        if let Err(error) = initialize_database_schema() {
++            eprintln!("Could not initialize the usage cache: {error}");
++            std::process::exit(1);
++        }
++        let sync = spawn_usage_sync_task();
++        let _ = tokio::signal::ctrl_c().await;
++        sync.shutdown().await;
++        return;
++    }
++
+     updater::wait_for_parent_exit_if_requested().await;
+ 
+     if let Some(code) = cli::run(&std::env::args().collect::<Vec<_>>()).await {

@@ -1,11 +1,19 @@
 param(
-    [string]$CacheDirectory = (Join-Path $PSScriptRoot 'dist\downloads')
+    [string]$CacheDirectory = (Join-Path $PSScriptRoot 'dist\downloads'),
+    [string]$CollectorExecutable
 )
 
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Windows is required.' }
 
 $dist = Join-Path $PSScriptRoot 'dist'
+if (!$CollectorExecutable) {
+    $CollectorExecutable = (Join-Path $dist 'token-usage-insights-usage-only.exe')
+}
+if (-not (Test-Path -LiteralPath $CollectorExecutable -PathType Leaf)) {
+    throw 'Build the usage-only collector with build-collector.ps1 first.'
+}
+$CollectorExecutable = (Resolve-Path -LiteralPath $CollectorExecutable).Path
 $cache = [IO.Path]::GetFullPath($CacheDirectory)
 New-Item -ItemType Directory -Force -Path $dist, $cache | Out-Null
 
@@ -49,9 +57,10 @@ try {
     foreach ($name in 'node.exe', 'LICENSE') {
         Copy-Item -LiteralPath (Join-Path $temp "node-v24.16.0-win-x64/$name") -Destination $node
     }
-    foreach ($name in 'token-usage-insights.exe', 'pricing.csv', 'LICENSE', 'VERSION', 'static') {
+    foreach ($name in 'pricing.csv', 'LICENSE', 'VERSION') {
         Copy-Item -LiteralPath (Join-Path $temp "token-usage-insights-v1.11.0-x86_64-pc-windows-msvc/$name") -Destination $runtime -Recurse
     }
+    Copy-Item -LiteralPath $CollectorExecutable -Destination (Join-Path $runtime 'token-usage-insights.exe')
     $archive = Join-Path $dist 'HALOFLUX-Wallpaper-Windows-x64.zip'
     Compress-Archive -LiteralPath $stage -DestinationPath $archive -Force
     Get-Item -LiteralPath $archive

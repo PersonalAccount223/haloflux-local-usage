@@ -1,6 +1,11 @@
 (function () {
   'use strict';
 
+  const TRAFFIC_RGB = '152,224,207';
+  const TRAFFIC_ACCENT = 'rgb(' + TRAFFIC_RGB + ')';
+  const WARNING_RGB = '210,163,104';
+  const WARNING_ACCENT = 'rgb(' + WARNING_RGB + ')';
+
   const COLOR_STORAGE_KEY = 'haloflux_magpie_color_cfg_v1';
   const DEFAULT_MODEL_COLORS = {
     gpt: '#ffffff',
@@ -95,6 +100,26 @@
     if (s.includes('grok') || s.includes('xai')) return 'grok';
     return 'other';
   }
+
+  let visualFamilies = [];
+  let geminiBaseColor;
+  let geminiDisplayColor;
+
+  function displayColor(family) {
+    const base = config.modelColors[family];
+    if (family !== 'gemini') return base;
+    if (base !== geminiBaseColor) {
+      geminiBaseColor = base;
+      const channels = base.slice(1).match(/../g).map(value => Number.parseInt(value, 16));
+      geminiDisplayColor = '#' + channels
+        .map(value => Math.round(value * 0.8 + 255 * 0.2).toString(16).padStart(2, '0'))
+        .join('');
+    }
+    return geminiDisplayColor;
+  }
+
+  const modelTint = model => config.modelColor ? displayColor(detectModelFamily(model)) : undefined;
+  const tintStyle = tint => tint ? ' style="color:' + tint + '"' : '';
 
   function fmtWindowLabel(minutes, lang) {
     if (minutes >= 60 && minutes % 60 === 0) {
@@ -399,7 +424,17 @@
     const chkEl = document.getElementById('chk');
     if (chkEl) chkEl.style.opacity = 1;
     if (latest && chkK && chkV) {
-      chkK.textContent = t.calloutKey(shortModel(latest.model), latest.status || '—');
+      const name = shortModel(latest.model);
+      const tint = modelTint(latest.model);
+      if (tint) {
+        const modelLabel = document.createElement('span');
+        modelLabel.className = 'callout-model';
+        modelLabel.textContent = name;
+        modelLabel.style.color = tint;
+        chkK.replaceChildren(modelLabel, t.calloutKey('', latest.status || '—'));
+      } else {
+        chkK.textContent = t.calloutKey(name, latest.status || '—');
+      }
       const rateTxt = latest.tokPerSec > 0 ? ` · ${latest.timingEstimated ? '≈' : ''}${latest.tokPerSec} t/s` : '';
       chkV.textContent = t.calloutVal(
         fmtTokens(latest.in),
@@ -415,7 +450,7 @@
         const ok = item.status >= 200 && item.status < 300;
         const badgeCls = ok ? 'read' : 'qa';
         const badgeText = item.status || 'OK';
-        return `<div><span class="n">${esc(item.timeStr)}</span><span class="vb ${badgeCls}">${esc(badgeText)}</span>${esc(shortModel(item.model))} · ${esc(t.feedTokens(fmtTokens(item.in), fmtTokens(item.out)))}</div>`;
+        return `<div><span class="n">${esc(item.timeStr)}</span><span class="vb ${badgeCls}">${esc(badgeText)}</span><span${tintStyle(modelTint(item.model))}>${esc(shortModel(item.model))}</span> · ${esc(t.feedTokens(fmtTokens(item.in), fmtTokens(item.out)))}</div>`;
       });
       feedEl.innerHTML = rows.join('');
     }
@@ -426,7 +461,7 @@
       codeEl.innerHTML = lines
         .map(
           (pair, idx) =>
-            `<div><span class="ln">${String(idx + 1).padStart(3, '0')}</span><span class="op">${esc(pair[0])} = </span><span class="fn">${esc(pair[1])}</span></div>`
+            `<div><span class="ln">${String(idx + 1).padStart(3, '0')}</span><span class="op">${esc(pair[0])} = </span><span class="fn"${tintStyle(idx === 0 && modelTint(latest.model))}>${esc(pair[1])}</span></div>`
         )
         .join('');
     }
@@ -440,10 +475,11 @@
       } else {
         list.forEach((item, idx) => {
           const chipCls = idx === 0 ? 'pk' : idx < 3 ? 'done' : 'on';
-          html += `<span class="nm">${esc(shortModel(item.name))}</span>`;
+          const tint = modelTint(item.name);
+          html += `<span class="nm"${tintStyle(tint)}>${esc(shortModel(item.name))}</span>`;
           html += `<span><span class="chip done">${esc(item.requests)}</span></span>`;
           html += `<span><span class="chip on">${esc(fmtTokens(item.total))}</span></span>`;
-          html += `<span><span class="chip ${chipCls}">${esc(item.share)}%</span></span>`;
+          html += `<span><span class="chip ${chipCls}"${tint ? ` style="color:${tint};background:${tint}26;border-color:${tint}66"` : ''}>${esc(item.share)}%</span></span>`;
         });
       }
       routesEl.innerHTML = html;
@@ -469,9 +505,8 @@
           }
           return;
         }
-        const ok = item.status >= 200 && item.status < 300;
         const level = Math.max(1, Math.min(6, Math.ceil((item.tokPerSec || 20) / 20)));
-        const col = ok ? (idx === 0 ? '#f0a6c6' : '#98e0cf') : '#f0a6c6';
+        const col = item.status >= 400 ? WARNING_ACCENT : modelTint(item.model) || TRAFFIC_ACCENT;
         if (idEl) idEl.textContent = item.timeStr.slice(3);
         if (rlEl) rlEl.textContent = item.agent.slice(0, 6);
         for (let k = 0; k < cells.length; k++) {
@@ -497,12 +532,14 @@
   function pushHaloTelemetry(data) {
     if (typeof window.__haloTelemetry !== 'function') return;
     if (!config.enabled || !data || !data.ok) {
+      visualFamilies = [];
       window.__haloTelemetry({
         active: false,
         lang: config.lang || 'zh',
         trafficMinutes: config.trafficMinutes || 30,
         modelColor: !!config.modelColor,
-        modelColors: { ...config.modelColors },
+        modelColors: { ...config.modelColors, gemini: displayColor('gemini') },
+        geminiBeamColor: config.modelColors.gemini,
         modelFamily: effectiveFamily(lastFamilySeen),
       });
       syncBrowserColorUI();
@@ -521,14 +558,24 @@
     }
     const latestModel = latest ? (latest.model || '') : '';
     const family = detectModelFamily(latestModel);
+    const recentModels = data.recentModels || recent
+      .filter(item => item.t && now - Date.parse(item.t) <= 5 * 60 * 1000)
+      .map(item => item.model);
+    const seenFamilies = new Set(recentModels.map(detectModelFamily));
+    const families = Object.keys(DEFAULT_MODEL_COLORS).filter(name => seenFamilies.has(name));
+    visualFamilies = !config.modelColor ? [] : config.previewFamily !== 'auto' || !families.length
+      ? [effectiveFamily(family)] : families;
     window.__haloTelemetry({
       active: true,
       lang: config.lang || 'zh',
       trafficMinutes: config.trafficMinutes || 30,
       modelColor: !!config.modelColor,
-      modelColors: { ...config.modelColors },
-      modelFamily: effectiveFamily(family),
+      modelColors: { ...config.modelColors, gemini: displayColor('gemini') },
+      geminiBeamColor: config.modelColors.gemini,
+      modelFamily: visualFamilies.includes(family) ? family : (visualFamilies[0] || effectiveFamily(family)),
+      visualFamilies,
       latestModel,
+      latestFamily: family,
       ageSec,
       tokPerSec: latest && ageSec < 60 ? (Number(latest.tokPerSec) || 0) : 0,
       avgTokPerSec: Number(today.avgTokPerSec) || 0,
@@ -539,7 +586,9 @@
       latestStatus: latest ? (Number(latest.status) || 200) : 200,
       todayRequests: Number(today.requests) || 0,
       todayTotal: Number(today.total) || 0,
-      models: Array.isArray(data.models) ? data.models.slice(0, 6) : [],
+      models: Array.isArray(data.models)
+        ? data.models.slice(0, 6).map(model => ({ ...model, family: detectModelFamily(model.name || model.model) }))
+        : [],
       minuteSeries: Array.isArray(data.minuteSeries) ? data.minuteSeries.slice(-16) : [],
       recent: recent.slice(-6),
     });
@@ -609,6 +658,7 @@
       const prevTraffic = config.trafficMinutes;
       const prevMatrix = config.matrixHours;
       const prevLang = config.lang;
+      const prevColors = JSON.stringify([config.modelColor, config.modelColors]);
 
       if (next.fromWallpaperEngine === true) config.fromWallpaperEngine = true;
       if (typeof next.enabled === 'boolean') config.enabled = next.enabled;
@@ -638,7 +688,7 @@
         prevUrl !== config.url ||
         prevTraffic !== config.trafficMinutes ||
         prevMatrix !== config.matrixHours;
-      const uiChanged = pollChanged || prevLang !== config.lang;
+      const uiChanged = pollChanged || prevLang !== config.lang || prevColors !== JSON.stringify([config.modelColor, config.modelColors]);
 
       if (config.enabled && lastSnapshot) {
         if (uiChanged) renderSnapshot(lastSnapshot);
@@ -679,12 +729,14 @@
         config.previewFamily = patch.previewFamily;
       }
       saveStoredColorCfg();
+      if (config.enabled && lastSnapshot) renderSnapshot(lastSnapshot);
       pushHaloTelemetry(config.enabled && lastSnapshot ? lastSnapshot : null);
       syncBrowserColorUI();
     },
     resetColors() {
       config.modelColors = { ...DEFAULT_MODEL_COLORS };
       saveStoredColorCfg();
+      if (config.enabled && lastSnapshot) renderSnapshot(lastSnapshot);
       pushHaloTelemetry(config.enabled && lastSnapshot ? lastSnapshot : null);
       syncBrowserColorUI();
     },
@@ -721,6 +773,7 @@
       y: Math.random() * h,
       life: 0.6 + Math.random() * 2.8,
       kind: pickParticleKind(),
+      colorSample: Math.random(),
     }));
   }
 
@@ -772,7 +825,7 @@
     }
 
     const isErr = !!(latest && latest.status >= 400 && ageSec < 45);
-    const groups = { cache: [], in: [], out: [] };
+    const groups = new Map();
     const stepBase = 24 * speedMult * dt;
     const tailLen = 2.5 + speedMult * 3.2;
 
@@ -786,7 +839,11 @@
       const nx = p.x + vx;
       const ny = p.y + vy;
       const k = isErr && i % 3 === 0 ? 'out' : p.kind;
-      groups[k].push(p.x, p.y, nx + (vx > 0 ? tailLen : -tailLen) * 0.45, ny + vy * 0.45);
+      const family = visualFamilies[Math.floor(p.colorSample * visualFamilies.length)];
+      const tint = isErr ? undefined : displayColor(family);
+      const key = k + (tint || '');
+      if (!groups.has(key)) groups.set(key, { k, tint, pts: [] });
+      groups.get(key).pts.push(p.x, p.y, nx + (vx > 0 ? tailLen : -tailLen) * 0.45, ny + vy * 0.45);
       p.x = nx;
       p.y = ny;
       p.life -= dt * (0.7 + speedMult * 0.25);
@@ -795,6 +852,7 @@
         p.y = Math.random() * h;
         p.life = 0.8 + Math.random() * 2.6;
         p.kind = pickParticleKind();
+        p.colorSample = Math.random();
       }
     }
 
@@ -803,10 +861,8 @@
       in: { col: 'rgba(232,236,244,0.72)', lw: 0.85 },
       out: { col: 'rgba(240,166,198,0.88)', lw: 1.15 },
     };
-    ['cache', 'in', 'out'].forEach((k) => {
-      const pts = groups[k];
-      if (!pts.length) return;
-      ctx.strokeStyle = styles[k].col;
+    for (const { k, tint, pts } of groups.values()) {
+      ctx.strokeStyle = tint ? tint + ({ cache: 'c7', in: 'b8', out: 'e0' })[k] : styles[k].col;
       ctx.lineWidth = styles[k].lw + advBurst * 0.4;
       ctx.beginPath();
       for (let j = 0; j < pts.length; j += 4) {
@@ -814,7 +870,7 @@
         ctx.lineTo(pts[j + 2], pts[j + 3]);
       }
       ctx.stroke();
-    });
+    }
 
     syncAdvTabs();
   };
@@ -870,7 +926,7 @@
         if (fromBottom < msLit) {
           const hot = item.errCount > 0 || item.avgMs >= 18000;
           const alpha = 0.4 + 0.6 * ((fromBottom + 1) / rows);
-          ctx.fillStyle = hot ? `rgba(240,166,198,${alpha})` : `rgba(170,176,188,${alpha * 0.8})`;
+          ctx.fillStyle = hot ? `rgba(${TRAFFIC_RGB},${alpha})` : `rgba(170,176,188,${alpha * 0.8})`;
         } else {
           ctx.fillStyle = '#17191f';
         }
@@ -889,9 +945,9 @@
       const ratio = item.tokens > 0 ? Math.pow(item.tokens / maxTok, 0.6) : 0;
       const bh = item.tokens > 0 ? Math.max(2, ratio * (barH - 2)) : 1;
       const isNow = i === cols - 1;
-      if (item.errCount > 0) ctx.fillStyle = '#f0a6c6';
-      else if (isNow && item.tokens > 0) ctx.fillStyle = '#98e0cf';
-      else if (ratio > 0.72) ctx.fillStyle = '#f0a6c6';
+      if (item.errCount > 0) ctx.fillStyle = TRAFFIC_ACCENT;
+      else if (isNow && item.tokens > 0) ctx.fillStyle = TRAFFIC_ACCENT;
+      else if (ratio > 0.72) ctx.fillStyle = '#77b5a8';
       else if (item.tokens > 0) ctx.fillStyle = '#9aa0ab';
       else ctx.fillStyle = '#252830';
       ctx.fillRect(i * barW, barY + barH - bh, Math.max(1, barW - 1.5), bh);
@@ -938,7 +994,8 @@
       const item = list[r];
       const yc = r * ch + ch / 2;
       const label = item ? (item.name.length > 10 ? item.name.slice(0, 9) + '…' : item.name) : '--';
-      ctx.fillStyle = item ? '#9ea3ad' : '#3d4149';
+      const tint = item && modelTint(item.name);
+      ctx.fillStyle = tint || (item ? '#9ea3ad' : '#3d4149');
       ctx.fillText(label, 0, yc);
 
       for (let c = 0; c < cols; c++) {
@@ -950,7 +1007,9 @@
         else if (val > 0) ctx.fillStyle = '#3c404a';
         else ctx.fillStyle = '#191b21';
 
-        if (c === nowHour) {
+        if (tint && val > 0) {
+          ctx.fillStyle = tint + Math.round(255 * (0.2 + Math.min(1, norm) * 0.78)).toString(16).padStart(2, '0');
+        } else if (c === nowHour) {
           ctx.fillStyle = val > 0 ? '#98e0cf' : '#2f343f';
         } else if (c === scan && val > 0) {
           ctx.fillStyle = '#ffffff';
@@ -959,7 +1018,7 @@
       }
 
       if (item) {
-        ctx.fillStyle = item.errCount > 0 ? '#f0a6c6' : '#98e0cf';
+        ctx.fillStyle = item.errCount > 0 ? '#f0a6c6' : tint || '#98e0cf';
         ctx.fillText(String(item.requests), w - rx + 5, yc);
       }
     }
@@ -1115,7 +1174,7 @@
         colorUi.famEl.textContent = activeFam.toUpperCase();
         const activeHex =
           config.modelColor && config.modelColors[activeFam]
-            ? config.modelColors[activeFam]
+            ? displayColor(activeFam)
             : '#8f96a6';
         colorUi.dotEl.style.background = activeHex;
 

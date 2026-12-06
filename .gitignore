@@ -1,0 +1,9 @@
+/dist/
+/node-runtime/
+/wallpaper/native-runtime/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.server.pid
+haloflux-install.json

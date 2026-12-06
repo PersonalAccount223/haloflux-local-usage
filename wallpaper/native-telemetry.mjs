@@ -1,13 +1,43 @@
-import fs from 'node:fs';
+import { requestTimings } from './native-timing.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 
-const PORT = Number(process.env.HALOFLUX_MAGPIE_PORT || 17425);
+const PORT = Number(process.env.HALOFLUX_PORT || HALOFLUX_INSTALL_PORT);
 const HOST = '127.0.0.1';
-const USAGE_PATH =
-  process.env.MAGPIE_USAGE_PATH ||
-  path.join(os.homedir(), '.config', 'magpie', 'usage.jsonl');
+const dataDir = process.env.HALOFLUX_INSIGHTS_DIR ||
+  path.join(process.env.LOCALAPPDATA || os.homedir(), 'HALOFLUX-NativeUsage');
+const USAGE_PATH = path.join(dataDir, 'token_usage_insights.db');
+const runtime = fileURLToPath(new URL('./native-runtime/', import.meta.url));
+let nativeCollector;
+let shuttingDown = false;
+
+function startNativeCollector() {
+  if (shuttingDown || process.env.HALOFLUX_EXTERNAL_INSIGHTS === '1') return;
+  nativeCollector = spawn(path.join(runtime, 'token-usage-insights.exe'), ['--no-auto-update'], {
+    cwd: runtime,
+    env: { ...process.env, HOST: '127.0.0.1', PORT: 'HALOFLUX_INSTALL_INSIGHTS_PORT', INSIGHTS_DIR: dataDir },
+    windowsHide: true,
+    stdio: 'ignore',
+  });
+  nativeCollector.on('error', error => console.error('Native usage source failed:', error.code));
+  nativeCollector.on('close', () => {
+    nativeCollector = undefined;
+    if (!shuttingDown) setTimeout(startNativeCollector, 5000).unref();
+  });
+}
+
+process.on('exit', () => {
+  shuttingDown = true;
+  if (nativeCollector) nativeCollector.kill();
+});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) {
+  process.on(signal, () => process.exit(0));
+}
+const ENDPOINT = "/api/haloflux/HALOFLUX_INSTALL_KEY";
 
 function localDayKey(date) {
   const year = date.getFullYear();
@@ -44,13 +74,14 @@ function createDayBucket() {
     tokRateSum: 0,
     tokRateCount: 0,
     lastTokPerSec: 0,
+    estimatedRateCount: 0,
+    estimatedTtftCount: 0,
+    lastRateEstimated: false,
   };
 }
 
 const state = {
   filePath: USAGE_PATH,
-  fileOffset: 0,
-  partialLine: '',
   dayKey: localDayKey(new Date()),
   seq: 0,
   updatedAt: null,
@@ -73,27 +104,7 @@ const state = {
   minuteBuckets: new Map(),
 };
 
-function resetTodayIfNeeded() {
-  const currentDay = localDayKey(new Date());
-  if (currentDay !== state.dayKey) {
-    state.dayKey = currentDay;
-    state.today = createDayBucket();
-    state.modelsToday.clear();
-    state.agentsToday.clear();
-    state.modelHourlyToday.clear();
-  }
-}
-
-function ingestLine(rawLine, isInitialLoad) {
-  const trimmed = rawLine.trim();
-  if (!trimmed) return;
-  let record;
-  try {
-    record = JSON.parse(trimmed);
-  } catch {
-    return;
-  }
-
+function ingestRecord(record) {
   const parsedDate = record.t ? new Date(record.t) : new Date();
   if (Number.isNaN(parsedDate.getTime())) return;
 
@@ -110,12 +121,11 @@ function ingestLine(rawLine, isInitialLoad) {
   const model = String(record.served || record.model || 'unknown');
   const agent = String(record.agent || 'unknown');
   const provider = String(record.provider || 'unknown');
-  const tokPerSec =
-    outputTokens > 0 && flowMs > 50
-      ? Number(((outputTokens / flowMs) * 1000).toFixed(1))
-      : outputTokens > 0 && ms > 50
-        ? Number(((outputTokens / ms) * 1000).toFixed(1))
-        : 0;
+  const rateDuration = flowMs || (record.timing_estimated ? ms : 0);
+  const tokPerSec = outputTokens > 0 && rateDuration >= 50
+    ? Number(((outputTokens / rateDuration) * 1000).toFixed(1))
+    : 0;
+  const timingEstimated = record.timing_estimated === true;
 
   state.allTime.requests += 1;
   state.allTime.input += inputTokens;
@@ -140,11 +150,14 @@ function ingestLine(rawLine, isInitialLoad) {
     if (ttftMs > 0) {
       today.ttftSum += ttftMs;
       today.ttftCount += 1;
+      if (timingEstimated) today.estimatedTtftCount += 1;
     }
     if (tokPerSec > 0) {
       today.tokRateSum += tokPerSec;
       today.tokRateCount += 1;
       today.lastTokPerSec = tokPerSec;
+      today.lastRateEstimated = timingEstimated;
+      if (timingEstimated) today.estimatedRateCount += 1;
     }
 
     let modelEntry = state.modelsToday.get(model);
@@ -206,12 +219,15 @@ function ingestLine(rawLine, isInitialLoad) {
   if (minuteKey >= nowMinute - 370) {
     let bucket = state.minuteBuckets.get(minuteKey);
     if (!bucket) {
-      bucket = { tokens: 0, requests: 0, msSum: 0, errCount: 0 };
+      bucket = { tokens: 0, requests: 0, msSum: 0, msCount: 0, errCount: 0 };
       state.minuteBuckets.set(minuteKey, bucket);
     }
     bucket.tokens += totalTokens;
     bucket.requests += 1;
-    bucket.msSum += ms;
+    if (ms > 0) {
+      bucket.msSum += ms;
+      bucket.msCount += 1;
+    }
     if (status >= 400) bucket.errCount += 1;
   }
 
@@ -231,6 +247,7 @@ function ingestLine(rawLine, isInitialLoad) {
     ttftMs,
     flowMs,
     tokPerSec,
+    timingEstimated,
     status,
     upBytes: safeNum(record.up_bytes),
     downBytes: safeNum(record.down_bytes),
@@ -239,15 +256,10 @@ function ingestLine(rawLine, isInitialLoad) {
   state.recent.push(recentItem);
   if (state.recent.length > 24) state.recent.shift();
 
-  if (!isInitialLoad) {
-    state.seq += 1;
-  }
   state.updatedAt = new Date().toISOString();
 }
 
 function resetAllState() {
-  state.fileOffset = 0;
-  state.partialLine = '';
   state.dayKey = localDayKey(new Date());
   state.today = createDayBucket();
   state.allTime = {
@@ -267,51 +279,71 @@ function resetAllState() {
   state.minuteBuckets.clear();
 }
 
-function syncFromDisk(isInitialLoad = false) {
-  resetTodayIfNeeded();
-  let stat;
-  try {
-    stat = fs.statSync(USAGE_PATH);
-    state.fileExists = true;
-  } catch {
-    state.fileExists = false;
-    return;
-  }
+let db;
+let lastVersion;
+let previousIds;
+let statsReads = 0;
+const health = { error: null, source: 'native' };
 
-  if (stat.size < state.fileOffset) {
-    resetAllState();
-    isInitialLoad = true;
-  }
-  if (stat.size === state.fileOffset) return;
-
-  const length = stat.size - state.fileOffset;
-  const fd = fs.openSync(USAGE_PATH, 'r');
+function syncFromDatabase() {
   try {
-    const chunkSize = 1024 * 1024;
-    let remaining = length;
-    let pos = state.fileOffset;
-    const buffer = Buffer.allocUnsafe(Math.min(chunkSize, remaining));
-    while (remaining > 0) {
-      const toRead = Math.min(buffer.length, remaining);
-      const bytesRead = fs.readSync(fd, buffer, 0, toRead, pos);
-      if (bytesRead <= 0) break;
-      const text = state.partialLine + buffer.subarray(0, bytesRead).toString('utf8');
-      const lines = text.split('\n');
-      state.partialLine = lines.pop() || '';
-      for (const line of lines) {
-        ingestLine(line, isInitialLoad);
-      }
-      pos += bytesRead;
-      remaining -= bytesRead;
+    if (!db) {
+      db = new DatabaseSync(USAGE_PATH, { readOnly: true });
+      db.exec('PRAGMA busy_timeout = 750');
     }
-    state.fileOffset = pos;
-  } finally {
-    fs.closeSync(fd);
+    const version = db.prepare('PRAGMA data_version').get().data_version;
+    if (version === lastVersion && state.dayKey === localDayKey(new Date())) return;
+
+    // Each delta is the usage attributed to one generation, including fresh
+    // input and cached input separately. Session-wide counters would inflate totals.
+    const rows = db.prepare(`SELECT id, assistant_type, timestamp,
+           COALESCE(NULLIF(model_id, ''), NULLIF(model, '')) AS model,
+           transcript_path, session_id, delta_input, delta_output, delta_cache_read, delta_cache_write, delta_reasoning
+      FROM usage_entries
+      WHERE assistant_type IN ('codex', 'antigravity')
+        AND COALESCE(delta_total, 0) > 0
+      ORDER BY julianday(timestamp), id`).all();
+    const ids = new Set(rows.map(row => row.id));
+    const latest = rows.at(-1);
+    if (previousIds && latest && !previousIds.has(latest.id)) state.seq += 1;
+    const recentCutoff = Date.now() - 6 * 60 * 60 * 1000;
+    const today = localDayKey(new Date());
+    const displayRows = rows.slice(-24);
+    const timingRows = rows.filter(row => {
+      const date = new Date(row.timestamp);
+      return date >= recentCutoff || localDayKey(date) === today;
+    });
+    const inputs = new Map([...timingRows, ...displayRows].map(row => [row.id, row]));
+    const timings = requestTimings([...inputs.values()]);
+    resetAllState();
+    for (const row of rows) {
+      ingestRecord({
+        t: row.timestamp,
+        agent: row.assistant_type === 'antigravity' ? 'Antigravity' : 'Codex',
+        provider: '',
+        model: row.model,
+        in: row.delta_input,
+        out: row.delta_output,
+        cache_read: row.delta_cache_read,
+        cache_write: row.delta_cache_write,
+        reasoning: row.delta_reasoning,
+        ...timings.get(row.id),
+      });
+    }
+    previousIds = ids;
+    lastVersion = version;
+    state.fileExists = true;
+    health.error = null;
+  } catch (error) {
+    state.fileExists = false;
+    health.error = error.code || error.name;
+    if (db) db.close();
+    db = undefined;
+    lastVersion = undefined;
   }
 }
 
 function buildSnapshot(options = {}) {
-  resetTodayIfNeeded();
   const trafficMinutes = Math.max(
     10,
     Math.min(360, Number(options.trafficMinutes) || 30)
@@ -346,6 +378,7 @@ function buildSnapshot(options = {}) {
     let tokens = 0;
     let requests = 0;
     let msSum = 0;
+    let msCount = 0;
     let errCount = 0;
     for (let mk = segStart; mk <= segEnd; mk += 1) {
       const bucket = state.minuteBuckets.get(mk);
@@ -353,10 +386,11 @@ function buildSnapshot(options = {}) {
         tokens += bucket.tokens;
         requests += bucket.requests;
         msSum += bucket.msSum;
+        msCount += bucket.msCount;
         errCount += bucket.errCount;
       }
     }
-    const avgMs = requests > 0 ? Math.round(msSum / requests) : 0;
+    const avgMs = msCount > 0 ? Math.round(msSum / msCount) : 0;
     rateHistory.push(tokens);
     minuteSeries.push({ tokens, requests, avgMs, errCount });
   }
@@ -424,10 +458,13 @@ function buildSnapshot(options = {}) {
           ? Number((today.tokRateSum / today.tokRateCount).toFixed(1))
           : 0,
       lastTokPerSec: today.lastTokPerSec,
+      lastRateEstimated: today.lastRateEstimated,
+      avgRateEstimated: today.estimatedRateCount > 0,
+      avgTtftEstimated: today.estimatedTtftCount > 0,
       cacheHitRatio:
-        today.input + today.cacheRead > 0
+        today.input + today.cacheRead + today.cacheWrite > 0
           ? Number(
-              ((today.cacheRead / (today.input + today.cacheRead)) * 100).toFixed(1)
+              ((today.cacheRead / (today.input + today.cacheRead + today.cacheWrite)) * 100).toFixed(1)
             )
           : 0,
     },
@@ -446,56 +483,7 @@ function buildSnapshot(options = {}) {
   };
 }
 
-try {
-  syncFromDisk(true);
-} catch {
-  // Retry on the next polling tick if usage.jsonl is momentarily busy at boot
-}
-
-let syncTimer = null;
-function scheduleSync() {
-  if (syncTimer) return;
-  syncTimer = setTimeout(() => {
-    syncTimer = null;
-    try {
-      syncFromDisk(false);
-    } catch {
-      // Ignore transient read errors while Magpie is appending
-    }
-  }, 150);
-}
-
-try {
-  const watchDir = path.dirname(USAGE_PATH);
-  const watchName = path.basename(USAGE_PATH).toLowerCase();
-  if (fs.existsSync(watchDir)) {
-    const watcher = fs.watch(watchDir, (_eventType, filename) => {
-      if (!filename || filename.toLowerCase() === watchName) {
-        scheduleSync();
-      }
-    });
-    watcher.on('error', () => {
-      // Polling interval below keeps syncing if fs.watch emits an error
-    });
-  }
-} catch {
-  // Polling interval below acts as fallback
-}
-
-process.on('uncaughtException', (err) => {
-  console.error('Uncaught exception in telemetry collector:', err);
-});
-process.on('unhandledRejection', (err) => {
-  console.error('Unhandled rejection in telemetry collector:', err);
-});
-
-setInterval(() => {
-  try {
-    syncFromDisk(false);
-  } catch {
-    // Ignore transient read errors
-  }
-}, 1000);
+setInterval(syncFromDatabase, 2000);
 
 const server = http.createServer((req, res) => {
   const origin = req.headers.origin;
@@ -525,11 +513,12 @@ const server = http.createServer((req, res) => {
   const reqPath = parsedUrl.pathname;
   if (reqPath === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, fileExists: state.fileExists, seq: state.seq }));
+    res.end(JSON.stringify({ ok: true, fileExists: state.fileExists, seq: state.seq, statsReads, ...health }));
     return;
   }
 
-  if (reqPath === '/api/magpie/stats') {
+  if (req.method === 'GET' && reqPath === ENDPOINT) {
+    statsReads += 1;
     const trafficMinutes = Number(parsedUrl.searchParams.get('trafficMin')) || 30;
     const matrixHours = Number(parsedUrl.searchParams.get('matrixHours')) || 24;
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -542,13 +531,12 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('error', (err) => {
-  if (err && err.code === 'EADDRINUSE') {
-    process.exit(0);
-  }
   console.error(err);
   process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`HALOFLUX Magpie telemetry listening on http://${HOST}:${PORT}`);
+  startNativeCollector();
+  syncFromDatabase();
+  console.log(`HALOFLUX native telemetry listening on http://${HOST}:${PORT}`);
 });

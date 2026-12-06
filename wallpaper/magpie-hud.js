@@ -25,7 +25,7 @@
 
   const config = {
     enabled: !window.__magpieAutoFallback,
-    url: 'http://127.0.0.1:17425/api/magpie/stats',
+    url: 'http://127.0.0.1:HALOFLUX_INSTALL_PORT/api/haloflux/HALOFLUX_INSTALL_KEY',
     pulseOnCall: true,
     modelColor: false,
     modelColors: { ...DEFAULT_MODEL_COLORS },
@@ -130,11 +130,11 @@
 
   const I18N = {
     zh: {
-      subtitleLive: 'MAGPIE 网关 → 实时 TOKEN 遥测',
-      subtitleOffline: 'MAGPIE 遥测离线 · 请运行 START-TELEMETRY',
+      subtitleLive: '',
+      subtitleOffline: '用量数据未连接',
       kpiLabels: ['今日总 TOKEN', '今日输出', '缓存读取', '请求次数', '实时速度'],
       panelTitles: [
-        'MAGPIE 实时调用流',
+        '最近调用',
         'TOKEN 流体场 / 实时状态',
         '最新一次调用明细',
         '流量 / 延迟热力图',
@@ -157,24 +157,22 @@
       diffRight: (w) => `延迟 / 报错 (${w})`,
       advTabs: ['待机 IDLE', '活跃 ACTIVE', '高峰 BURST'],
       advErrTab: '异常 ERR',
-      statusBig: (req, tok) => `MAGPIE 实时 · ${req} 次请求 · ${tok} TOK`,
+      statusBig: (req, tok) => `${req} 次请求 · ${tok} TOK`,
       statusSm: (inTok, outTok, hit, ttft) =>
         `输入 ${inTok} · 输出 ${outTok} · 缓存命中 ${hit}% · 首字 ${ttft}`,
-      offlineBig: 'MAGPIE 遥测 · 未连接',
+      offlineBig: '用量数据未连接',
       offlineSm: (url) => `等待本地接口 ${url}`,
-      calloutKey: (model, status) => `MAGPIE · ${model} · 状态 ${status}`,
+      calloutKey: (model, status) => `${model} · 状态 ${status}`,
       calloutVal: (inTok, outTok, cacheTok, rate) =>
         `输入 ${inTok} · 输出 ${outTok} · 缓存 ${cacheTok}${rate}`,
       feedTokens: (inTok, outTok) => `输入 ${inTok} / 输出 ${outTok}`,
       codeLines: (latest, allTime, fmtMs, fmtBytes, fmtTokens) => [
         ['模型', latest.model],
-        ['来源', `${latest.agent} @ ${latest.provider}`],
+        ['来源', `${latest.agent}`],
         ['令牌', `输入=${latest.in} 输出=${latest.out}`],
         ['缓存', `读取=${latest.cacheRead} 写入=${latest.cacheWrite}`],
-        ['思考', `${latest.reasoning || 0} tok`],
-        ['延迟', `总计=${fmtMs(latest.ms)} 首字=${fmtMs(latest.ttftMs)}`],
-        ['速率', `${latest.tokPerSec || 0} tok/s (流式 ${fmtMs(latest.flowMs)})`],
-        ['流量', `上行=${fmtBytes(latest.upBytes)} 下行=${fmtBytes(latest.downBytes)}`],
+        ['延迟', `总计=${fmtMs(latest.ms, latest.timingEstimated)} 首字=${fmtMs(latest.ttftMs, latest.timingEstimated)}`],
+        ['速率', `${latest.tokPerSec ? (latest.timingEstimated ? '≈' : '') + latest.tokPerSec + ' tok/s' : '—'}`],
         ['累计', `${fmtTokens(allTime && allTime.total)} tok (${(allTime && allTime.requests) || 0} 次)`],
       ],
       routeHeaders: ['模型', '次数', '总量', '占比'],
@@ -182,11 +180,11 @@
       idle: '空闲',
     },
     en: {
-      subtitleLive: 'MAGPIE GATEWAY → LIVE TOKEN TELEMETRY',
-      subtitleOffline: 'MAGPIE TELEMETRY OFFLINE · RUN START-TELEMETRY',
+      subtitleLive: '',
+      subtitleOffline: 'USAGE DATA UNAVAILABLE',
       kpiLabels: ['TODAY TOKENS', 'OUTPUT', 'CACHE READ', 'REQUESTS', 'SPEED'],
       panelTitles: [
-        'MAGPIE LIVE FEED',
+        'RECENT CALLS',
         'TOKEN FLOW FIELD / STATUS',
         'LATEST CALL TELEMETRY',
         'TRAFFIC / LATENCY MAP',
@@ -198,7 +196,7 @@
       panelCaps: {
         0: 'left: token load · right: latency/errors · bottom: window bars',
         1: 'ranked by today total tokens (top 6)',
-        2: 'spikes on every new Magpie request',
+        2: 'spikes on every new local usage record',
         3: 'last 12 calls · client & speed bars',
         4: '00:00 → 23:00 hourly token heatmap per model today',
       },
@@ -209,24 +207,22 @@
       diffRight: (w) => `LATENCY / ERR (${w})`,
       advTabs: ['IDLE', 'ACTIVE', 'BURST'],
       advErrTab: 'ERROR',
-      statusBig: (req, tok) => `MAGPIE LIVE · ${req} REQ · ${tok} TOK`,
+      statusBig: (req, tok) => `${req} REQ · ${tok} TOK`,
       statusSm: (inTok, outTok, hit, ttft) =>
         `in ${inTok} · out ${outTok} · cache ${hit}% · TTFT ${ttft}`,
-      offlineBig: 'MAGPIE TELEMETRY · OFFLINE',
+      offlineBig: 'USAGE DATA UNAVAILABLE',
       offlineSm: (url) => `waiting for ${url}`,
-      calloutKey: (model, status) => `MAGPIE · ${model} · ${status}`,
+      calloutKey: (model, status) => `${model} · ${status}`,
       calloutVal: (inTok, outTok, cacheTok, rate) =>
         `in ${inTok} · out ${outTok} · c ${cacheTok}${rate}`,
       feedTokens: (inTok, outTok) => `in ${inTok} / out ${outTok}`,
       codeLines: (latest, allTime, fmtMs, fmtBytes, fmtTokens) => [
         ['model', latest.model],
-        ['agent', `${latest.agent} @ ${latest.provider}`],
+        ['agent', `${latest.agent}`],
         ['tokens', `in=${latest.in} out=${latest.out}`],
         ['cache', `read=${latest.cacheRead} write=${latest.cacheWrite}`],
-        ['reason', `${latest.reasoning || 0} tok`],
-        ['latency', `total=${fmtMs(latest.ms)} ttft=${fmtMs(latest.ttftMs)}`],
-        ['speed', `${latest.tokPerSec || 0} tok/s (flow ${fmtMs(latest.flowMs)})`],
-        ['traffic', `up=${fmtBytes(latest.upBytes)} down=${fmtBytes(latest.downBytes)}`],
+        ['latency', `total=${fmtMs(latest.ms, latest.timingEstimated)} ttft=${fmtMs(latest.ttftMs, latest.timingEstimated)}`],
+        ['speed', `${latest.tokPerSec ? (latest.timingEstimated ? '≈' : '') + latest.tokPerSec + ' tok/s' : '—'}`],
         ['alltime', `${fmtTokens(allTime && allTime.total)} tok (${(allTime && allTime.requests) || 0} req)`],
       ],
       routeHeaders: ['MODEL', 'REQ', 'TOKENS', 'SHARE'],
@@ -267,10 +263,12 @@
     return String(Math.round(num));
   }
 
-  function fmtMs(value) {
+  function fmtMs(value, estimated = false) {
     const num = Number(value) || 0;
-    if (num >= 1000) return (num / 1000).toFixed(1) + 's';
-    return Math.round(num) + 'ms';
+    if (num <= 0) return '—';
+    const prefix = estimated ? '≈' : '';
+    if (num >= 1000) return prefix + (num / 1000).toFixed(1) + 's';
+    return prefix + Math.round(num) + 'ms';
   }
 
   function fmtBytes(value) {
@@ -363,12 +361,13 @@
     const k3 = document.getElementById('k3');
     const k4 = document.getElementById('k4');
     const speedVal = today.lastTokPerSec || today.avgTokPerSec || 0;
+    const speedEstimated = today.lastTokPerSec ? today.lastRateEstimated : today.avgRateEstimated;
 
     if (k0) k0.textContent = fmtTokens(today.total);
     if (k1) k1.textContent = fmtTokens(today.output);
     if (k2) k2.textContent = fmtTokens(today.cacheRead);
     if (k3) k3.textContent = String(today.requests || 0);
-    if (k4) k4.textContent = speedVal > 0 ? speedVal.toFixed(0) + ' t/s' : '--';
+    if (k4) k4.textContent = speedVal > 0 ? (speedEstimated ? '≈' : '') + speedVal.toFixed(0) + ' t/s' : '—';
 
     const segs = document.querySelectorAll('.kpi .seg i');
     const okRate = today.requests > 0 ? (today.okCount / today.requests) * 100 : 100;
@@ -391,7 +390,7 @@
         fmtTokens(today.input),
         fmtTokens(today.output),
         today.cacheHitRatio || 0,
-        fmtMs(today.avgTtftMs)
+        fmtMs(today.avgTtftMs, today.avgTtftEstimated)
       );
     }
 
@@ -400,8 +399,8 @@
     const chkEl = document.getElementById('chk');
     if (chkEl) chkEl.style.opacity = 1;
     if (latest && chkK && chkV) {
-      chkK.textContent = t.calloutKey(shortModel(latest.model), latest.status || 200);
-      const rateTxt = latest.tokPerSec > 0 ? ` · ${latest.tokPerSec} t/s` : '';
+      chkK.textContent = t.calloutKey(shortModel(latest.model), latest.status || '—');
+      const rateTxt = latest.tokPerSec > 0 ? ` · ${latest.timingEstimated ? '≈' : ''}${latest.tokPerSec} t/s` : '';
       chkV.textContent = t.calloutVal(
         fmtTokens(latest.in),
         fmtTokens(latest.out),
@@ -479,7 +478,7 @@
           cells[k].style.background = k < level ? col : '#1d1f24';
         }
         if (stEl) {
-          stEl.textContent = item.tokPerSec > 0 ? `${Math.round(item.tokPerSec)}t/s` : fmtMs(item.ms);
+          stEl.textContent = item.tokPerSec > 0 ? `${item.timingEstimated ? '≈' : ''}${Math.round(item.tokPerSec)}t/s` : fmtMs(item.ms, item.timingEstimated);
           stEl.className = 'st' + (idx === 0 ? ' w' : '');
         }
       });

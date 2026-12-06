@@ -1,0 +1,33 @@
+HALOFLUX · 本机用量
+
+这个包适用于 Windows x64。要设成桌面壁纸，请先在 Steam 安装并启动 Wallpaper Engine。
+包内已带 Node.js 24.16.0 和 TokenUsageInsights 1.11.0，无需另装运行时或 CC Switch。
+
+安装
+1. 解压整个压缩包，启动 Wallpaper Engine。
+2. 双击 Install.cmd。它会安装独立项目并启动采集器。
+3. 打开 Wallpaper Engine 的「已安装」，选择「HALOFLUX · 本机用量」。
+   如果列表暂时没有出现，可完全退出 Wallpaper Engine 后重新打开。
+
+找不到 Steam 库时，可右键 Steam 库里的 Wallpaper Engine → 管理 → 浏览本地文件，
+然后在解压目录打开命令提示符，运行以下命令并换成实际路径：
+Install.cmd --wallpaper-engine "D:\SteamLibrary\steamapps\common\wallpaper_engine"
+
+重启 Windows 后，可以再双击 Install.cmd。也可以到已安装的项目目录双击 Start Collector.cmd。
+如果希望登录自动启动，将已安装项目中的 Start Collector.cmd 建立快捷方式，
+再将快捷方式放进 Win+R → shell:startup 打开的文件夹。
+
+采集器读取本机 Codex 与 Google Antigravity 原生用量。用过其中一个工具后才会有对应数据。
+光效和 Token 用量由本机记录驱动。Codex 计时估算标 ≈，缺少计时字段显示 —。
+本地缓存位于 %LOCALAPPDATA%\HALOFLUX-NativeUsage，两个服务只监听 127.0.0.1。
+
+署名与许可
+此包是 HALOFLUX 的非商业修改版，仅限非商业用途。分享时请保留作者和原作链接。
+原作 HALOFLUX by Ryder191 (RYDER CODE / Ms MAIKEBAIs CAT)
+https://github.com/Ryder191/haloflux
+壁纸改编基于 HALOFLUX · Magpie Edition by spake404
+https://github.com/spake404/haloflux
+TokenUsageInsights by doggy8088
+https://github.com/doggy8088/TokenUsageInsights
+配乐 Synthwave 421k by The Cynic Project（CC0）
+各组件许可证分别在 wallpaper/LICENSE、wallpaper/native-runtime/LICENSE 和 node-runtime/LICENSE。

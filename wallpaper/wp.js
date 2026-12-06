@@ -27,7 +27,7 @@
     music: true,
     volume: 55,
     magpie: true,
-    magpieUrl: 'http://127.0.0.1:17425/api/magpie/stats',
+    magpieUrl: 'http://127.0.0.1:HALOFLUX_INSTALL_PORT/api/haloflux/HALOFLUX_INSTALL_KEY',
     magpiePulse: true,
     magpieModelColor: (function () {
       try {

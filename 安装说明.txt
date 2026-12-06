@@ -17,7 +17,7 @@ Install.cmd --wallpaper-engine "D:\SteamLibrary\steamapps\common\wallpaper_engin
 如果希望登录自动启动，将已安装项目中的 Start Collector.cmd 建立快捷方式，
 再将快捷方式放进 Win+R → shell:startup 打开的文件夹。
 
-采集器读取本机 Codex 与 Google Antigravity 原生用量。用过其中一个工具后才会有对应数据。
+采集器读取本机 Codex、Google Antigravity 和 Claude Code 的原生用量。用过其中一个工具后才会有对应数据。
 光效和 Token 用量由本机记录驱动。Codex 计时估算标 ≈，缺少计时字段显示 —。
 本地缓存位于 %LOCALAPPDATA%\HALOFLUX-NativeUsage，两个服务只监听 127.0.0.1。
 

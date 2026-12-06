@@ -1,6 +1,6 @@
 # HALOFLUX · 本机用量
 
-给 Windows 上的 Wallpaper Engine 做的 HALOFLUX 衍生版。Codex 和 Google Antigravity 的用量会驱动光环，面板显示 Token、缓存、最近调用和用量热力图。项目通过 TokenUsageInsights 读取本机会话，启动采集器后可以在后台更新。
+给 Windows 上的 Wallpaper Engine 做的 HALOFLUX 衍生版。Codex、Google Antigravity 和 Claude Code 的用量会驱动光环，面板显示 Token、缓存、最近调用和用量热力图。项目通过 TokenUsageInsights 读取本机会话，启动采集器后可以在后台更新。
 
 ## 安装
 
@@ -13,7 +13,7 @@
 ## 数据和计时
 
 - Codex 的耗时和速率根据本地日志时间戳估算，显示为 `≈`。
-- Antigravity 的计时来自原生会话数据库。某条请求缺少计时字段时，面板显示 `—`。
+- Antigravity 的计时来自原生会话数据库。Claude Code 可显示用量、缓存和调用活动，其计时字段显示 `—`。
 - 采集侧和壁纸接口只监听 `127.0.0.1`。缓存保存在 `%LOCALAPPDATA%\HALOFLUX-NativeUsage`。
 
 已在 Windows 上验证安装目录生成、两种客户端的用量与计时读取，以及 Wallpaper Engine 中的本地运行。

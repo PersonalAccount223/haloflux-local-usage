@@ -201,6 +201,7 @@ export function requestTimings(rows) {
   const groups = new Map();
   for (const row of rows) {
     const file = row.transcript_path;
+    if (row.assistant_type !== 'codex' && row.assistant_type !== 'antigravity') continue;
     if (!file || path.extname(file) !== '.jsonl') continue;
     if (!groups.has(file)) groups.set(file, []);
     groups.get(file).push(row);

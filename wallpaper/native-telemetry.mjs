@@ -279,6 +279,12 @@ function resetAllState() {
   state.minuteBuckets.clear();
 }
 
+const agentNames = {
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+  claude: 'Claude Code',
+};
+
 let db;
 let lastVersion;
 let previousIds;
@@ -300,7 +306,7 @@ function syncFromDatabase() {
            COALESCE(NULLIF(model_id, ''), NULLIF(model, '')) AS model,
            transcript_path, session_id, delta_input, delta_output, delta_cache_read, delta_cache_write, delta_reasoning
       FROM usage_entries
-      WHERE assistant_type IN ('codex', 'antigravity')
+      WHERE assistant_type IN ('codex', 'antigravity', 'claude')
         AND COALESCE(delta_total, 0) > 0
       ORDER BY julianday(timestamp), id`).all();
     const ids = new Set(rows.map(row => row.id));
@@ -319,7 +325,7 @@ function syncFromDatabase() {
     for (const row of rows) {
       ingestRecord({
         t: row.timestamp,
-        agent: row.assistant_type === 'antigravity' ? 'Antigravity' : 'Codex',
+        agent: agentNames[row.assistant_type],
         provider: '',
         model: row.model,
         in: row.delta_input,
